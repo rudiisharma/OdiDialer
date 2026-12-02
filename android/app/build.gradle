@@ -1,22 +1,89 @@
-plugins { id 'com.android.application' }
-android {
- namespace 'com.odilia.dialer'
- compileSdk 35
- defaultConfig {
-  applicationId 'com.odilia.dialer'
-  minSdk 29
-  targetSdk 35
-  versionCode (System.getenv('VERSION_CODE') ?: '1').toInteger()
-  versionName System.getenv('VERSION_NAME') ?: '0.1.0'
-  buildConfigField 'String', 'SUPABASE_URL', '"' + (System.getenv('SUPABASE_URL') ?: 'https://adfkcqxwwlroswihvnug.supabase.co') + '"'
-  buildConfigField 'String', 'SUPABASE_KEY', '"' + (System.getenv('SUPABASE_KEY') ?: 'sb_publishable_tvOvGd7a9OF8GH0lOcw6vw_8mWdpVES') + '"'
- }
- buildFeatures { buildConfig true }
- signingConfigs {
-  if (System.getenv('ANDROID_KEYSTORE')) {
-   release { storeFile file(System.getenv('ANDROID_KEYSTORE')); storePassword System.getenv('ANDROID_STORE_PASSWORD'); keyAlias System.getenv('ANDROID_KEY_ALIAS'); keyPassword System.getenv('ANDROID_KEY_PASSWORD') }
-  }
- }
- buildTypes { release { minifyEnabled false; if (System.getenv('ANDROID_KEYSTORE')) signingConfig signingConfigs.release } }
- compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+plugins {
+    id 'com.android.application'
 }
+
+// ODIDIALER_GRADLE_FIX_3
+
+def env = System.getenv()
+
+String rawVersion = env.get('VERSION_CODE') ?: '1'
+
+int resolvedVersionCode = 1
+
+if (rawVersion.isInteger()) {
+    resolvedVersionCode = Integer.parseInt(rawVersion)
+}
+
+if (resolvedVersionCode <= 0) {
+    resolvedVersionCode = 1
+}
+
+String resolvedVersionName = env.get('VERSION_NAME') ?: '0.1.0'
+
+String supabaseUrl = 'https://adfkcqxwwlroswihvnug.supabase.co'
+
+String supabaseKey = 'sb_publishable_tvOvGd7a9OF8GH0lOcw6vw_8mWdpVES'
+
+String keystorePath = env.get('ANDROID_KEYSTORE') ?: ''
+
+android {
+
+    namespace = 'com.odilia.dialer'
+    compileSdk = 35
+
+    defaultConfig {
+
+        applicationId = 'com.odilia.dialer'
+
+        minSdk = 29
+        targetSdk = 35
+
+        versionCode = resolvedVersionCode
+        versionName = resolvedVersionName
+
+        buildConfigField 'String', 'SUPABASE_URL',
+                '"' + supabaseUrl + '"'
+
+        buildConfigField 'String', 'SUPABASE_KEY',
+                '"' + supabaseKey + '"'
+    }
+
+    buildFeatures {
+        buildConfig = true
+    }
+
+    signingConfigs {
+        if (!keystorePath.isEmpty()) {
+            release {
+                storeFile = file(keystorePath)
+                storePassword = env.get('ANDROID_STORE_PASSWORD')
+                keyAlias = env.get('ANDROID_KEY_ALIAS')
+                keyPassword = env.get('ANDROID_KEY_PASSWORD')
+            }
+        }
+    }
+
+    buildTypes {
+
+        debug {
+            minifyEnabled = false
+        }
+
+        release {
+            minifyEnabled = false
+
+            if (!keystorePath.isEmpty()) {
+                signingConfig = signingConfigs.release
+            }
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+
+println "OdiDialer Gradle configuration loaded successfully"
+println "Application version code: ${resolvedVersionCode}"
+println "Application version name: ${resolvedVersionName}"
