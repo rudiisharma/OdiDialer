@@ -1,0 +1,84 @@
+name: Android APK
+"on":
+  workflow_dispatch:
+  push:
+    branches: ['**']
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      SUPABASE_URL: ${{ vars.SUPABASE_URL || 'https://adfkcqxwwlroswihvnug.supabase.co' }}
+      SUPABASE_KEY: ${{ vars.SUPABASE_KEY || 'sb_publishable_tvOvGd7a9OF8GH0lOcw6vw_8mWdpVES' }}
+      VERSION_CODE: ${{ github.run_number }}
+      VERSION_NAME: ${{ github.ref_type == 'tag' && github.ref_name || '0.1.0' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Run CSV tests
+        run: npm test
+      - name: Run timing tests
+        run: bash tests/test-timing.sh
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - uses: android-actions/setup-android@v3
+      - name: Install Android SDK
+        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Check public configuration
+        run: |
+          test -n "$SUPABASE_URL" && test -n "$SUPABASE_KEY"
+          [[ "$SUPABASE_URL" =~ ^https://[a-z0-9]+\.supabase\.co$ ]]
+          [[ "$SUPABASE_KEY" =~ ^sb_publishable_[A-Za-z0-9_-]+$ ]]
+          [[ "$SUPABASE_URL" == "https://adfkcqxwwlroswihvnug.supabase.co" ]]
+          [[ "$SUPABASE_KEY" == "sb_publishable_tvOvGd7a9OF8GH0lOcw6vw_8mWdpVES" ]]
+      - name: Build test APK
+        if: github.ref_type != 'tag'
+        run: gradle -p android assembleDebug lintDebug
+      - name: Build signed release APK
+        if: github.ref_type == 'tag'
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          test -n "$KEYSTORE_B64" && test -n "$ANDROID_STORE_PASSWORD" && test -n "$ANDROID_KEY_ALIAS" && test -n "$ANDROID_KEY_PASSWORD"
+          export ANDROID_KEYSTORE="$RUNNER_TEMP/release.jks"
+          trap 'rm -f "$ANDROID_KEYSTORE"' EXIT
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$ANDROID_KEYSTORE"
+          gradle -p android assembleRelease lintRelease
+          rm -f "$ANDROID_KEYSTORE"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: odidialer-apk
+          path: android/app/build/outputs/apk/*/*.apk
+          if-no-files-found: error
+  publish:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: odidialer-apk
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          APK=$(find . -name '*.apk' -print -quit)
+          test -n "$APK"
+          cp "$APK" OdiDialer.apk
+          if gh release view "$TAG" >/dev/null 2>&1; then gh release upload "$TAG" OdiDialer.apk --clobber; else gh release create "$TAG" OdiDialer.apk --title "OdiDialer $TAG" --generate-notes; fi

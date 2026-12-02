@@ -1,0 +1,12 @@
+.gradle/
+**/build/
+local.properties
+*.jks
+*.keystore
+.env
+*.p12
+*.pem
+*.key
+*keystore*.b64
+*keystore*.base64
+*keystore*.txt

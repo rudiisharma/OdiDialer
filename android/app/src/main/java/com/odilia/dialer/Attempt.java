@@ -1,0 +1,11 @@
+package com.odilia.dialer;
+import android.content.*;import org.json.*;import java.util.UUID;
+final class Attempt {
+ static synchronized JSONObject read(Context c){try{return new JSONObject(Api.prefs(c).getString("attempt","{}"));}catch(Exception e){return new JSONObject();}}
+ static synchronized void write(Context c,JSONObject a){if(!Api.prefs(c).edit().putString("attempt",a.toString()).commit())throw new IllegalStateException("Could not save call locally");}
+ static synchronized void clear(Context c){Api.prefs(c).edit().remove("attempt").commit();}
+ static synchronized String start(Context c,String lead,String phone)throws Exception{if(read(c).has("event"))throw new IllegalStateException("Previous call must be resolved first");String id=UUID.randomUUID().toString();write(c,Api.obj("lead",lead,"phone",phone,"event",id,"owner",Api.prefs(c).getString("uid",""),"started",System.currentTimeMillis(),"phase","launching"));return id;}
+ static synchronized void observed(Context c,String id,boolean active,long since)throws Exception{JSONObject a=read(c);if(!id.equals(a.optString("event"))||a.optString("phase").equals("finished"))return;a.put("phase","observed");if(active){a.put("connected",true);if(!a.has("active_since"))a.put("active_since",since>0?since:System.currentTimeMillis());}write(c,a);}
+ static synchronized void finish(Context c,String id)throws Exception{JSONObject a=read(c);if(!id.equals(a.optString("event"))||!a.optString("phase").equals("observed"))return;boolean connected=a.optBoolean("connected");long seconds=connected?Math.max(0,(System.currentTimeMillis()-a.optLong("active_since",System.currentTimeMillis()))/1000):0;a.put("phase","finished");a.put("outcome",connected?"connected":"not_connected");a.put("duration",Math.min(86400,seconds));write(c,a);AutoSession.disconnected();}
+ static void sync(Context c)throws Exception{JSONObject a=read(c);if(!a.optString("phase").equals("finished"))return;if(!a.optString("owner").equals(Api.prefs(c).getString("uid","")))throw new IllegalStateException("Original agent must sign in to synchronize");Api.rpc(c,"finish_call",Api.obj("p_lead",a.getString("lead"),"p_event",a.getString("event"),"p_outcome",a.getString("outcome"),"p_duration",a.getInt("duration")));synchronized(Attempt.class){if(a.getString("event").equals(read(c).optString("event")))clear(c);}}
+}

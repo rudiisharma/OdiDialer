@@ -1,0 +1,18 @@
+package com.odilia.dialer;
+import android.content.*;import org.json.*;import java.net.*;import java.io.*;import java.nio.charset.StandardCharsets;import java.util.concurrent.*;
+final class Api {
+ static final ExecutorService IO=Executors.newSingleThreadExecutor();
+ static android.content.SharedPreferences prefs(Context c){return c.getSharedPreferences("odidialer",Context.MODE_PRIVATE);}
+ static JSONObject obj(Object... a)throws JSONException{JSONObject o=new JSONObject();for(int i=0;i<a.length;i+=2)o.put((String)a[i],a[i+1]);return o;}
+ static Object request(String path,JSONObject body,String token)throws Exception{
+  if(BuildConfig.SUPABASE_URL.contains("YOUR_PROJECT")||BuildConfig.SUPABASE_KEY.startsWith("YOUR_"))throw new IOException("Configure Supabase build variables first.");
+  if(!BuildConfig.SUPABASE_URL.startsWith("https://"))throw new IOException("HTTPS required");
+  HttpURLConnection h=(HttpURLConnection)new URL(BuildConfig.SUPABASE_URL+path).openConnection();try{h.setConnectTimeout(12000);h.setReadTimeout(15000);h.setInstanceFollowRedirects(false);h.setRequestProperty("apikey",BuildConfig.SUPABASE_KEY);h.setRequestProperty("Content-Type","application/json");if(token!=null)h.setRequestProperty("Authorization","Bearer "+token);if(body!=null){h.setRequestMethod("POST");h.setDoOutput(true);try(OutputStream out=h.getOutputStream()){out.write(body.toString().getBytes(StandardCharsets.UTF_8));}}int code=h.getResponseCode();InputStream in=code>=200&&code<300?h.getInputStream():h.getErrorStream();String text="";if(in!=null)try(InputStream s=in;ByteArrayOutputStream out=new ByteArrayOutputStream()){byte[] b=new byte[4096];int n;while((n=s.read(b))!=-1)out.write(b,0,n);text=out.toString("UTF-8");}Object res=text.isEmpty()?new JSONObject():new JSONTokener(text).nextValue();if(code<200||code>=300){String msg=res instanceof JSONObject?((JSONObject)res).optString("message",((JSONObject)res).optString("msg","HTTP "+code)):"HTTP "+code;throw new IOException(msg);}return res;}finally{h.disconnect();}
+ }
+ static void save(Context c,JSONObject s)throws Exception{prefs(c).edit().putString("access",s.getString("access_token")).putString("refresh",s.getString("refresh_token")).putString("uid",s.getJSONObject("user").getString("id")).putLong("expires",s.optLong("expires_at",System.currentTimeMillis()/1000+s.optLong("expires_in",3600))).commit();}
+ static void login(Context c,String email,String pass)throws Exception{JSONObject s=(JSONObject)request("/auth/v1/token?grant_type=password",obj("email",email,"password",pass),null);String uid=s.getJSONObject("user").getString("id");JSONArray p=(JSONArray)request("/rest/v1/profiles?select=role,active&id=eq."+uid,null,s.getString("access_token"));if(p.length()!=1||!p.getJSONObject(0).optString("role").equals("agent")||!p.getJSONObject(0).optBoolean("active"))throw new IOException("Active agent account required");save(c,s);}
+ static synchronized String token(Context c)throws Exception{var p=prefs(c);if(p.getString("uid","").isEmpty())throw new IOException("Sign in required");if(p.getLong("expires",0)<System.currentTimeMillis()/1000+45){JSONObject s=(JSONObject)request("/auth/v1/token?grant_type=refresh_token",obj("refresh_token",p.getString("refresh","")),null);save(c,s);}return p.getString("access","");}
+ static Object get(Context c,String path)throws Exception{return request("/rest/v1/"+path,null,token(c));}
+ static Object rpc(Context c,String name,JSONObject o)throws Exception{return request("/rest/v1/rpc/"+name,o,token(c));}
+ static void logout(Context c){prefs(c).edit().remove("access").remove("refresh").remove("uid").remove("expires").commit();}
+}
