@@ -15,10 +15,11 @@ jobs:
   build:
     name: Build Android APK
     runs-on: ubuntu-latest
+    timeout-minutes: 30
 
     env:
-      SUPABASE_URL: ${{ vars.SUPABASE_URL || 'https://adfkcqxwwlroswihvnug.supabase.co' }}
-      SUPABASE_KEY: ${{ vars.SUPABASE_KEY || 'sb_publishable_tvOvGd7a9OF8GH0lOcw6vw_8mWdpVES' }}
+      SUPABASE_URL: 'https://adfkcqxwwlroswihvnug.supabase.co'
+      SUPABASE_KEY: 'sb_publishable_tvOvGd7a9OF8GH0lOcw6vw_8mWdpVES'
       VERSION_CODE: ${{ github.run_number }}
       VERSION_NAME: ${{ github.ref_type == 'tag' && github.ref_name || '0.1.0' }}
 
@@ -54,21 +55,54 @@ jobs:
         with:
           packages: platform-tools platforms;android-35 build-tools;35.0.0
 
+      - name: Verify build environment
+        run: |
+          echo "Java version:"
+          java -version
+
+          echo "Gradle version:"
+          gradle --version
+
+          echo "Current Git commit:"
+          git rev-parse HEAD
+
+          echo "Checking Android project files:"
+          test -f android/build.gradle
+          test -f android/settings.gradle
+          test -f android/app/build.gradle
+
+          echo "Android SDK location:"
+          echo "$ANDROID_HOME"
+
       - name: Check Supabase configuration
         run: |
           test -n "$SUPABASE_URL"
           test -n "$SUPABASE_KEY"
+
           [[ "$SUPABASE_URL" =~ ^https://[a-z0-9]+\.supabase\.co$ ]]
           [[ "$SUPABASE_KEY" =~ ^sb_publishable_[A-Za-z0-9_-]+$ ]]
-          [[ "$SUPABASE_URL" == "https://adfkcqxwwlroswihvnug.supabase.co" ]]
-          [[ "$SUPABASE_KEY" == "sb_publishable_tvOvGd7a9OF8GH0lOcw6vw_8mWdpVES" ]]
+
+          echo "Supabase configuration verified."
 
       - name: Build Debug APK
         if: github.ref_type != 'tag'
-        run: gradle -p android assembleDebug lintDebug
+        run: |
+          gradle -p android assembleDebug \
+            --no-daemon \
+            --stacktrace \
+            --console=plain
+
+      - name: Run Android Debug Lint
+        if: github.ref_type != 'tag'
+        run: |
+          gradle -p android lintDebug \
+            --no-daemon \
+            --stacktrace \
+            --console=plain
 
       - name: Build Signed Release APK
         if: github.ref_type == 'tag'
+
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
@@ -87,16 +121,69 @@ jobs:
 
           printf '%s' "$KEYSTORE_B64" | base64 -d > "$ANDROID_KEYSTORE"
 
-          gradle -p android assembleRelease lintRelease
+          gradle -p android assembleRelease lintRelease \
+            --no-daemon \
+            --stacktrace \
+            --console=plain
 
           rm -f "$ANDROID_KEYSTORE"
 
+      - name: Display Complete Lint Report
+        if: always()
+        run: |
+          echo "Searching for Android lint reports..."
+
+          if [ -d android/app/build ]; then
+            find android/app/build \
+              -name 'lint-results-*.txt' \
+              -type f \
+              -print \
+              -exec cat {} \;
+          else
+            echo "Android build directory does not exist."
+          fi
+
+      - name: Upload Android Lint Reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: odidialer-lint-report
+          path: |
+            android/app/build/reports/lint-results-*
+            android/app/build/intermediates/lint_intermediate_text_report/**/*.txt
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Verify Generated APK
+        if: success()
+        run: |
+          echo "Generated APK files:"
+
+          find android/app/build/outputs/apk \
+            -type f \
+            -name '*.apk' \
+            -print
+
+          APK=$(find android/app/build/outputs/apk \
+            -type f \
+            -name '*.apk' \
+            -print -quit)
+
+          test -n "$APK"
+
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" \
+            verify --verbose "$APK"
+
+          echo "APK signature verified."
+
       - name: Upload APK Artifact
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: odidialer-apk
           path: android/app/build/outputs/apk/*/*.apk
           if-no-files-found: error
+          retention-days: 30
 
   publish:
     name: Publish APK to GitHub Releases
@@ -113,6 +200,22 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: odidialer-apk
+          path: release-artifacts
+
+      - name: Prepare Release APK
+        run: |
+          APK=$(find release-artifacts \
+            -type f \
+            -name '*.apk' \
+            -print -quit)
+
+          test -n "$APK"
+
+          cp "$APK" OdiDialer.apk
+
+          ls -lh OdiDialer.apk
+
+          sha256sum OdiDialer.apk > OdiDialer.apk.sha256
 
       - name: Publish GitHub Release
         env:
@@ -121,16 +224,21 @@ jobs:
           TAG: ${{ github.ref_name }}
 
         run: |
-          APK=$(find . -name '*.apk' -print -quit)
-
-          test -n "$APK"
-
-          cp "$APK" OdiDialer.apk
-
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" OdiDialer.apk --clobber
+
+            gh release upload "$TAG" \
+              OdiDialer.apk \
+              OdiDialer.apk.sha256 \
+              --clobber
+
           else
-            gh release create "$TAG" OdiDialer.apk \
+
+            gh release create "$TAG" \
+              OdiDialer.apk \
+              OdiDialer.apk.sha256 \
               --title "OdiDialer $TAG" \
               --generate-notes
+
           fi
+
+          echo "APK successfully published to GitHub Releases."
